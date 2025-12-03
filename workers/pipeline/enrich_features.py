@@ -98,37 +98,50 @@ def build_oig_leie_features() -> pd.DataFrame:
     except: return pd.DataFrame(columns=["clinic_id", "oig_leie_flag", "oig_exclusion_type"])
 
 def assign_segment(row):
-    # 1. Segment B: FQHC
-    if row.get("fqhc_flag") == 1: return "Segment B"
-    
-    # 2. Segment F: Hospital
-    org = str(row.get("org_name", "")).upper()
-    if any(x in org for x in ["HOSPITAL", "MEDICAL CENTER", "HEALTH SYSTEM"]): return "Segment F"
-    
-    # Taxonomy Logic
-    tax = row.get("taxonomy")
-    if pd.isna(tax) or tax == "": return "Segment C"
-    tax_str = str(tax)
-    codes = tax_str.split(";")
-    
-    # Priority Codes
-    for c in codes:
-        c = c.strip().upper()
-        if not c: continue
-        if c == "261QU0200X": return "Segment D" # Urgent Care
-        if c in ["207Q00000X", "207R00000X", "208D00000X"]: return "Segment E" # Primary Care
+    """
+    Assigns a segment label based on a hierarchy of logic:
+    1. FQHC Flag
+    2. NPI Taxonomy Codes
+    3. Organization Name Keywords
+    """
+    # 1. Highest Priority: FQHC Flag
+    if row.get("fqhc_flag") == 1:
+        return "FQHC"
 
-    # Fallback Keywords
-    for c in codes:
-        c = c.strip()
-        if not c: continue
-        desc = get_taxonomy_description(c)
-        if not desc: continue
-        d = desc.lower()
-        if "behavioral" in d or "mental" in d or "psych" in d or "home health" in d: return "Segment A"
-        if "urgent care" in d or "walk-in" in d: return "Segment D"
-    
-    return "Segment C"
+    # 2. Primary Logic: NPI Taxonomy Codes
+    tax = row.get("taxonomy")
+    if pd.notna(tax) and tax != "":
+        tax_str = str(tax)
+        codes = [c.strip() for c in tax_str.split(';') if c.strip()]
+        
+        for code in codes:
+            if code.startswith('28'):
+                return "Hospital"
+            if code == '261QU0200X':
+                return "Urgent Care"
+            if code.startswith(('20', '21')):
+                # This is broad, might need refinement, but good start
+                return "Private Practice" 
+            if code.startswith('26'):
+                return "Ambulatory Clinic"
+            if code.startswith('25'):
+                return "Home Health"
+            if code.startswith(('10', '19', '207P', '208D')): # Psychology, Social Work, Psychiatry
+                 return "Behavioral Health"
+
+    # 3. Fallback: Organization Name Keywords
+    org = str(row.get("org_name", "")).upper()
+    if any(x in org for x in ["HOSPITAL", "MEDICAL CENTER", "HEALTH SYSTEM"]):
+        return "Hospital"
+    if "URGENT CARE" in org:
+        return "Urgent Care"
+    if any(x in org for x in ["BEHAVIORAL", "MENTAL HEALTH", "PSYCH", "COUNSELING"]):
+        return "Behavioral Health"
+    if "HOME HEALTH" in org:
+        return "Home Health"
+
+    # 4. Default Fallback
+    return "Multi-specialty"
 
 def main():
     staging = Path(STAGING_DIR)
@@ -203,12 +216,22 @@ def main():
     print("Assigning segments (Enhanced A-F Logic)...")
     df["segment_label"] = df.apply(assign_segment, axis=1)
     
-    # Scoring Prep
-    df["segment_fit"] = 8.0
-    df.loc[df["segment_label"].isin(["Segment A", "Segment B"]), "segment_fit"] += 8
-    df.loc[df["segment_label"].isin(["Segment D", "Segment E"]), "segment_fit"] += 6
-    df.loc[df["segment_label"] == "Segment F", "segment_fit"] += 4
-    df.loc[df["taxonomy_count"] > 3, "segment_fit"] += 4
+    # Scoring Prep (v2 with descriptive labels)
+    df["segment_fit"] = 8.0 # base score
+    segment_scores = {
+        "FQHC": 8,
+        "Behavioral Health": 8,
+        "Home Health": 8,
+        "Urgent Care": 6,
+        "Private Practice": 6,
+        "Ambulatory Clinic": 6,
+        "Hospital": 4
+    }
+    
+    for segment, score in segment_scores.items():
+        df.loc[df["segment_label"] == segment, "segment_fit"] += score
+
+    df.loc[df["taxonomy_count"] > 3, "segment_fit"] += 4 # bonus for complexity
     df["segment_fit"] = df["segment_fit"].clip(0, 25)
     
     # Other scores (simplified for brevity but functional)

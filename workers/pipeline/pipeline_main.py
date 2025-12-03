@@ -323,17 +323,29 @@ def integrate_undercoding_metrics(df):
     metrics = metrics[metrics['npi'].notnull()].copy()
     metrics['npi'] = metrics['npi'].astype(np.int64)
 
-    # Merge
+    # Merge - Include procedure columns if available
     print(f"   Merging {len(metrics):,} undercoding records...")
-    merged = df.merge(metrics[['npi', 'undercoding_ratio', 'total_eval_codes']], on='npi', how='left')
-    
+
+    # Check which columns are available
+    merge_cols = ['npi', 'undercoding_ratio', 'total_eval_codes']
+    if 'total_procedure_codes' in metrics.columns:
+        merge_cols.extend(['total_procedure_codes', 'procedure_ratio'])
+        print(f"   ✅ Procedure alignment data available")
+
+    merged = df.merge(metrics[merge_cols], on='npi', how='left')
+
     matches = merged['undercoding_ratio'].notnull().sum()
     print(f"   ✅ Matched {matches:,} clinics with Undercoding Metrics.")
-    
+
     # Flag severe undercoding
     severe = merged[merged['undercoding_ratio'] < 0.30]
     print(f"   🚨 {len(severe):,} clinics show severe undercoding (< 0.30).")
-    
+
+    # Report procedure alignment if available
+    if 'total_procedure_codes' in merged.columns:
+        proc_matches = merged['total_procedure_codes'].gt(0).sum()
+        print(f"   📊 {proc_matches:,} clinics have procedure code data.")
+
     return merged
 
 # ============================================================================
@@ -387,8 +399,8 @@ def integrate_fqhc_reports(df):
             matches = merged['fqhc_revenue'].notnull().sum()
             print(f"   ✅ Matched {matches:,} FQHCs via CCN-to-NPI (Exact).")
             
-            # Flag Segment B
-            merged.loc[merged['fqhc_revenue'].notnull(), 'segment_label'] = 'Segment B'
+            # Flag FQHC
+            merged.loc[merged['fqhc_revenue'].notnull(), 'segment_label'] = 'FQHC'
             
             # Identify unmatched FQHCs for name matching
             matched_npis = set(merged[merged['fqhc_revenue'].notnull()]['npi'])
@@ -409,8 +421,8 @@ def integrate_fqhc_reports(df):
         matches = merged['fqhc_revenue'].notnull().sum()
         print(f"   ✅ Matched {matches:,} FQHCs by NPI.")
         
-        # Flag Segment B
-        merged.loc[merged['fqhc_revenue'].notnull(), 'segment_label'] = 'Segment B'
+        # Flag FQHC
+        merged.loc[merged['fqhc_revenue'].notnull(), 'segment_label'] = 'FQHC'
         
         # Identify unmatched FQHCs for name matching
         matched_npis = set(merged[merged['fqhc_revenue'].notnull()]['npi'])
@@ -497,7 +509,7 @@ def integrate_fqhc_reports(df):
                 merged.loc[name_matches.index, 'fqhc_revenue'] = name_matches['fqhc_revenue_new']
                 merged.loc[name_matches.index, 'fqhc_expenses'] = name_matches['fqhc_expenses_new']
                 merged.loc[name_matches.index, 'fqhc_margin'] = name_matches['fqhc_margin_new']
-                merged.loc[name_matches.index, 'segment_label'] = 'Segment B'
+                merged.loc[name_matches.index, 'segment_label'] = 'FQHC'
                 
                 print(f"   ✅ Matched {len(name_matches):,} FQHCs by Name.")
         else:
@@ -509,7 +521,7 @@ def integrate_fqhc_reports(df):
     return merged
 
 # ============================================================================
-# 3. HOSPITAL COST REPORTS (Segment F) - SAS FILES
+# 3. HOSPITAL COST REPORTS
 # ============================================================================
 def integrate_hospital_reports(df):
     print_section("3. INTEGRATING HOSPITAL COST REPORTS (SAS)")
@@ -595,7 +607,7 @@ def integrate_hospital_reports(df):
                 merged.drop(columns=[new_col], inplace=True)
         
         # Set segment label for matched hospitals
-        merged.loc[merged['hosp_revenue'].notnull(), 'segment_label'] = 'Segment F - Hospital'
+        merged.loc[merged['hosp_revenue'].notnull(), 'segment_label'] = 'Hospital'
         
         matches = merged['hosp_revenue'].notnull().sum()
         print(f"   ✅ Matched {matches:,} Hospitals via CCN-to-NPI (Exact)")
@@ -699,7 +711,7 @@ def integrate_hha_reports(df):
                     df.drop(columns=[new_col], inplace=True)
             
             # Set segment label for matched HHAs
-            df.loc[df['hha_revenue'].notnull(), 'segment_label'] = 'Segment - Home Health'
+            df.loc[df['hha_revenue'].notnull(), 'segment_label'] = 'Home Health'
             
             exact_matches = df['hha_revenue'].notnull().sum()
             print(f"   ✅ Matched {exact_matches:,} HHAs via CCN-to-NPI (Exact)")
@@ -734,7 +746,7 @@ def integrate_hha_reports(df):
         df.loc[name_matches.index, 'hha_revenue'] = name_matches['hha_revenue_new']
         df.loc[name_matches.index, 'hha_net_income'] = name_matches['hha_net_income_new']
         df.loc[name_matches.index, 'hha_margin'] = name_matches['hha_margin_new']
-        df.loc[name_matches.index, 'segment_label'] = 'Segment - Home Health'
+        df.loc[name_matches.index, 'segment_label'] = 'Home Health'
         
         fuzzy_matches = len(name_matches)
         print(f"   ✅ Matched {fuzzy_matches:,} HHAs by Name (Fuzzy)")
@@ -835,8 +847,8 @@ def integrate_strategic_data(df):
             # Create a mask for HRSA match
             hrsa_mask = df['norm_name'].isin(hrsa_orgs)
             
-            # If matched, it's likely an FQHC (Segment B)
-            df.loc[hrsa_mask, 'segment_label'] = 'Segment B'
+            # If matched, it's likely an FQHC
+            df.loc[hrsa_mask, 'segment_label'] = 'FQHC'
             print(f"   ✅ Identified {hrsa_mask.sum():,} HRSA sites (FQHCs).")
             
     return df
@@ -844,9 +856,91 @@ def integrate_strategic_data(df):
 # ============================================================================
 # 5. HIERARCHY OF TRUTH & SCORING
 # ============================================================================
+def assign_segment_label(row):
+    """
+    Assigns a descriptive segment label based on a hierarchy of logic:
+    1. FQHC Flag (highest priority - already set by integration functions)
+    2. NPI Taxonomy Codes (with volume-based validation for BH)
+    3. Organization Name Keywords
+    """
+    # 1. If already set by integration functions (FQHC, Hospital, Home Health), keep it
+    existing_label = row.get("segment_label", "")
+    if existing_label in ['FQHC', 'Hospital', 'Home Health']:
+        return existing_label
+
+    # Helper: Calculate psych volume percentage
+    def is_true_behavioral_health(row):
+        """Validate BH classification with actual billing data"""
+        psych_codes = row.get('total_psych_codes', 0)
+        eval_codes = row.get('total_eval_codes', 0)
+
+        if pd.isna(psych_codes): psych_codes = 0
+        if pd.isna(eval_codes): eval_codes = 0
+
+        total = psych_codes + eval_codes
+        if total == 0:
+            return False  # No billing data, can't confirm
+
+        psych_pct = psych_codes / total
+        # Must be >50% psych volume to be labeled as BH specialist
+        return psych_pct > 0.50
+
+    # 2. Primary Logic: NPI Taxonomy Codes
+    tax = row.get("taxonomy")
+    tentative_label = None
+    has_bh_taxonomy = False
+
+    if pd.notna(tax) and tax != "":
+        tax_str = str(tax)
+        codes = [c.strip() for c in tax_str.split(';') if c.strip()]
+
+        for code in codes:
+            if code.startswith('28'):
+                return "Hospital"
+            if code == '261QU0200X':
+                return "Urgent Care"
+            if code.startswith('26'):
+                if tentative_label is None:
+                    tentative_label = "Ambulatory Clinic"
+            if code.startswith('25'):
+                if tentative_label is None:
+                    tentative_label = "Home Health"
+            if code.startswith(('10', '19', '207P', '208D')):  # Psychology, Social Work, Psychiatry
+                has_bh_taxonomy = True
+            if code.startswith(('20', '21')):
+                if tentative_label is None:
+                    tentative_label = "Private Practice"
+
+    # If BH taxonomy found, validate with volume data
+    if has_bh_taxonomy:
+        if is_true_behavioral_health(row):
+            return "Behavioral Health"
+        # Otherwise, BH is just one department - use tentative label or fall through
+
+    # If we found a non-BH label, use it
+    if tentative_label:
+        return tentative_label
+
+    # 3. Fallback: Organization Name Keywords
+    org = str(row.get("org_name", "")).upper()
+    if any(x in org for x in ["HOSPITAL", "MEDICAL CENTER", "HEALTH SYSTEM"]):
+        return "Hospital"
+    if "URGENT CARE" in org:
+        return "Urgent Care"
+    if any(x in org for x in ["BEHAVIORAL", "MENTAL HEALTH", "PSYCH", "COUNSELING"]):
+        # Validate name-based BH classification too
+        if is_true_behavioral_health(row):
+            return "Behavioral Health"
+        # Otherwise it's just a name, not their primary business
+    if "HOME HEALTH" in org:
+        return "Home Health"
+
+    # 4. Default Fallback
+    return "Multi-specialty"
+
 def apply_hierarchy_and_score(df):
     print_section("5. APPLYING HIERARCHY OF TRUTH (VECTORIZED)")
-    
+
     # Initialize columns
     df['final_revenue'] = np.nan
     df['revenue_source'] = "Estimated (Low)"
@@ -854,6 +948,19 @@ def apply_hierarchy_and_score(df):
     df['volume_source'] = "Estimated (Low)"
     df['final_margin'] = np.nan
     df['margin_source'] = "Estimated (Low)"
+
+    # Initialize segment_label if not exists
+    if 'segment_label' not in df.columns:
+        df['segment_label'] = ""
+
+    # Apply descriptive segment labels (respecting FQHC, Hospital, Home Health already set)
+    print("   Assigning descriptive segment labels...")
+    df['segment_label'] = df.apply(assign_segment_label, axis=1)
+
+    segment_counts = df['segment_label'].value_counts()
+    print(f"   ✅ Segment Distribution:")
+    for segment, count in segment_counts.items():
+        print(f"      {segment}: {count:,}")
     
     # 1. Revenue Hierarchy
     # Medicare * 3 (NULL-aware: distinguish NULL from 0)
@@ -995,7 +1102,7 @@ def integrate_hrsa_data(df):
     if len(merged) > 0:
         # Set FQHC Flag
         df.loc[merged.index, 'fqhc_flag'] = 1
-        df.loc[merged.index, 'segment_label'] = 'Segment B'
+        df.loc[merged.index, 'segment_label'] = 'FQHC'
         
         # Store grant numbers if available
         if grant_col and grant_col in merged.columns:

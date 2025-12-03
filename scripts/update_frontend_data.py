@@ -16,6 +16,7 @@ Key Features:
 import pandas as pd
 import json
 import os
+import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SCORED_FILE = os.path.join(ROOT, "data", "curated", "clinics_scored_final.csv")
@@ -23,6 +24,38 @@ OUTPUT_JSON = os.path.join(ROOT, "web", "public", "data", "clinics.json")
 
 # Benchmarks
 NATIONAL_UNDERCODING_AVG = 0.45  # National average for undercoding ratio
+
+
+def remove_emojis(text):
+    """
+    Remove all emojis from text.
+
+    Used to clean driver labels and strategic brief text for professional display.
+    """
+    if not text or pd.isna(text):
+        return text
+
+    # Comprehensive emoji pattern covering all Unicode emoji ranges
+    emoji_pattern = re.compile("["
+        u"\U0001F600-\U0001F64F"  # emoticons
+        u"\U0001F300-\U0001F5FF"  # symbols & pictographs
+        u"\U0001F680-\U0001F6FF"  # transport & map symbols
+        u"\U0001F700-\U0001F77F"  # alchemical symbols
+        u"\U0001F780-\U0001F7FF"  # geometric shapes extended
+        u"\U0001F800-\U0001F8FF"  # supplemental arrows-C
+        u"\U0001F900-\U0001F9FF"  # supplemental symbols and pictographs
+        u"\U0001FA00-\U0001FA6F"  # chess symbols
+        u"\U0001FA70-\U0001FAFF"  # symbols and pictographs extended-A (includes 🩸)
+        u"\U0001F1E0-\U0001F1FF"  # flags
+        u"\U00002702-\U000027B0"  # dingbats
+        u"\U000024C2-\U0001F251"
+        u"\U0001F004"             # mahjong tile
+        u"\U0001F0CF"             # playing card
+        u"\U0001F18E"             # negative squared ab
+        u"\U0001F191-\U0001F19A"  # squared cl, cool, free, etc
+        u"\U0001F201-\U0001F251"  # squared katakana
+        "]+", flags=re.UNICODE)
+    return emoji_pattern.sub(r'', text).strip()
 
 
 def normalize_revenue(value):
@@ -93,9 +126,15 @@ def parse_drivers(scoring_drivers_str):
     - 🐋 -> green (High Volume - was purple/Strategic)
     - 🩸 or 🚨 -> red (Urgent)
     - ✅ -> green (Verified)
+
+    Pain keywords for red styling:
+    - Pain, Audit Risk, Undercoding, Margin Pressure
     """
     if pd.isna(scoring_drivers_str) or scoring_drivers_str == '':
         return []
+
+    # Pain-related keywords that should be styled red
+    pain_keywords = ['Pain', 'Audit Risk', 'Undercoding', 'Margin Pressure', 'Risk', 'Coding Risk']
 
     drivers = []
     parts = str(scoring_drivers_str).split(' | ')
@@ -108,22 +147,29 @@ def parse_drivers(scoring_drivers_str):
         # Replace "Whale Scale" with "High Volume"
         part = part.replace('🐋 Whale Scale', 'High Volume')
 
-        # Determine color based on emoji or label
-        color = "text-gray-600"  # default
-        if '🐋' in part or 'High Volume' in part:
-            color = "text-green-600"  # Changed from purple to green
-        elif '🩸' in part or '🚨' in part:
-            color = "text-red-600"
-        elif '✅' in part:
-            color = "text-green-600"
-
-        # Extract label and value
+        # Extract label and value before removing emojis
         if '(' in part:
             label = part.split('(')[0].strip()
             value = part.split('(')[1].replace(')', '').strip()
         else:
             label = part
             value = ""
+
+        # Remove emojis from label
+        label = remove_emojis(label)
+
+        # Determine color based on emoji or label content
+        color = "text-gray-600"  # default
+
+        # Check for pain-related keywords first (highest priority)
+        if any(keyword in label for keyword in pain_keywords):
+            color = "text-red-600"
+        # Then check for High Volume
+        elif 'High Volume' in label:
+            color = "text-green-600"
+        # Then check for Verified
+        elif any(word in label for word in ['Verified', 'Quality']):
+            color = "text-green-600"
 
         drivers.append({
             "label": label,
@@ -233,7 +279,7 @@ def calculate_lift(final_revenue, undercoding_ratio, psych_risk_ratio, segment_l
 
     # FQHC PAYER MIX DISCOUNT
     # Apply AFTER winning check, BEFORE summing with denial prevention
-    if segment_label == 'Segment B' and coding_lift > 0:
+    if segment_label == 'FQHC' and coding_lift > 0:
         # Discounting for estimated 20% Commercial/FFS Payer Mix
         # FQHCs receive 80% PPS (flat rate), only 20% benefit from coding optimization
         coding_lift = coding_lift * 0.20
@@ -319,7 +365,7 @@ def generate_strategic_brief(row, lift_value):
     This is NOT a sales pitch. This is an objective operational assessment
     based on claims data, billing patterns, and organizational characteristics.
     """
-    segment = row.get('segment', 'Unknown')
+    segment = row.get('segment_label', 'Unknown')
     undercoding_ratio = row.get('undercoding_ratio')
     psych_risk_ratio = row.get('psych_risk_ratio')
     total_volume = row.get('total_medicare_volume', 0)
@@ -374,7 +420,7 @@ def generate_strategic_brief(row, lift_value):
         )
 
     # === FQHC MARGIN PRESSURE ===
-    if segment == 'Segment B':  # FQHC
+    if segment == 'FQHC':
         if pd.notna(margin) and margin < 0.02:
             brief_parts.append(
                 f"Grant-funded status with thin margins ({margin:.1%}) creates extreme sensitivity to revenue leakage. "
@@ -518,6 +564,20 @@ def extract_raw_scores(row):
     }
 
 
+def parse_reasoning_string(reasoning_str):
+    """
+    Parse backend reasoning string (pipe-delimited) into list.
+    Example: "+40pts: Severe undercoding | +5pts: HPSA area"
+    Returns: ["+40pts: Severe undercoding", "+5pts: HPSA area"]
+    """
+    if not reasoning_str or pd.isna(reasoning_str) or reasoning_str == '':
+        return []
+
+    # Split by pipe and strip whitespace
+    items = [item.strip() for item in str(reasoning_str).split('|') if item.strip()]
+    return items
+
+
 def generate_score_reasoning(row):
     """
     V8.0 STRICT 100-POINT SCALE
@@ -599,19 +659,19 @@ def generate_score_reasoning(row):
     # ========================================
     
     # Alignment (Max 15)
-    if segment == 'Segment B':
+    if segment == 'FQHC':
         reasoning['fit'].append(f"15pts: FQHC - Core ICP alignment")
-    elif segment == 'Segment D':
+    elif segment == 'Urgent Care':
         reasoning['fit'].append(f"15pts: Urgent Care - High alignment")
-    elif segment in ['Segment E', 'Segment A']:
+    elif segment in ['Behavioral Health', 'Private Practice']:
         reasoning['fit'].append(f"10pts: Primary/Behavioral alignment")
     else:
         reasoning['fit'].append(f"5pts: Standard alignment")
-    
+
     # Complexity (Max 10)
-    if segment == 'Segment B':
+    if segment == 'FQHC':
         reasoning['fit'].append(f"10pts: FQHC complexity")
-    elif segment == 'Segment C':
+    elif segment == 'Hospital':
         reasoning['fit'].append(f"10pts: Hospital complexity")
     elif npi_count > 10:
         reasoning['fit'].append(f"10pts: Large multi-specialty ({int(npi_count)} providers)")
@@ -627,7 +687,7 @@ def generate_score_reasoning(row):
     # ========================================
     
     # Revenue (Max 15)
-    if segment == 'Segment B':
+    if segment == 'FQHC':
         # FQHC: >$5M = 15pts
         if est_revenue > 5_000_000:
             reasoning['strategy'].append(f"15pts: Revenue ${est_revenue/1_000_000:.1f}M > $5M (FQHC)")
@@ -670,6 +730,21 @@ def generate_json():
     # Load production data
     df = pd.read_csv(SCORED_FILE, low_memory=False)
     print(f"   Loaded {len(df):,} total clinics")
+
+    # Attach phone numbers from NPI staging (if available)
+    npi_staging_path = os.path.join(ROOT, "data", "curated", "staging", "stg_npi_orgs.parquet")
+    if os.path.exists(npi_staging_path):
+        try:
+            npi_df = pd.read_parquet(npi_staging_path)[["npi", "phone"]]
+            npi_df["npi"] = npi_df["npi"].astype(str)
+            df["npi"] = df["npi"].astype(str)
+            before_merge = df["npi"].nunique()
+            df = df.merge(npi_df, on="npi", how="left")
+            print(f"   📞 Attached phone numbers from NPI staging (unique NPIs: {before_merge} → {df['npi'].nunique()})")
+        except Exception as e:
+            print(f"   ⚠️  Failed to attach phone numbers from NPI staging: {e}")
+    else:
+        print("   ⚠️  NPI staging file not found, phone numbers will be blank in frontend.")
 
     # Normalize revenue units BEFORE sorting
     print("   🔧 Normalizing revenue units...")
@@ -789,7 +864,12 @@ def generate_json():
             'gaps': identify_data_gaps(row),
             'benchmarks': generate_benchmarks(row),
             'raw_scores': extract_raw_scores(row),
-            'score_reasoning': generate_score_reasoning(row),  # NEW: Explicit scoring math
+            'score_reasoning': {
+                'pain': parse_reasoning_string(row.get('score_reasoning_pain', '')),
+                'fit': parse_reasoning_string(row.get('score_reasoning_fit', '')),
+                'strategy': parse_reasoning_string(row.get('score_reasoning_strategy', '')),
+                'bonus': []  # Keep for compatibility
+            },  # Use backend's detailed clinic-specific reasoning
             'data_confidence': str(row.get('data_confidence', 'Unknown'))
         }
 
@@ -803,8 +883,8 @@ def generate_json():
         # Scoring Track (for transparency)
         scoring_track = str(row.get('scoring_track', 'AMBULATORY'))
 
-        # Dynamic Pain Label (NEW)
-        pain_label = str(row.get('pain_label', 'Economic Pain'))
+        # Dynamic Pain Label (NEW) - Remove emojis for professional display
+        pain_label = remove_emojis(str(row.get('pain_label', 'Economic Pain')))
 
         # Volume Unit (NEW) - Critical for accurate labeling
         volume_unit = str(row.get('volume_unit', 'encounters'))  # Default to encounters (conservative)
@@ -851,7 +931,11 @@ def generate_json():
                     "mips_clinician_count": int(mips_clinician_count) if pd.notna(mips_clinician_count) else None,
                     "is_hpsa": is_hpsa,
                     "is_mua": is_mua,
-                    "county_name": county_name if pd.notna(county_name) and county_name != 'nan' else None
+                    "county_name": county_name if pd.notna(county_name) and county_name != 'nan' else None,
+                    "procedure_ratio": float(row.get('procedure_ratio')) if pd.notna(row.get('procedure_ratio')) else None,
+                    "total_procedure_codes": float(row.get('total_procedure_codes')) if pd.notna(row.get('total_procedure_codes')) else None,
+                    "total_eval_codes": float(row.get('total_eval_codes')) if pd.notna(row.get('total_eval_codes')) else None,
+                    "total_psych_codes": float(row.get('total_psych_codes')) if pd.notna(row.get('total_psych_codes')) else None
                 }
             },
             "analysis": analysis  # NEW: Glass box insights

@@ -145,12 +145,6 @@ export function ScoreBreakdown({ clinic }: ScoreBreakdownProps) {
             {clinic.analysis.score_reasoning.fit.map((reason, idx) => (
               <li key={idx}>• {reason}</li>
             ))}
-            {hasMipsBonus && (
-              <li className="text-verified">• +5pts: MIPS {mipsScore! > 80 ? 'High' : 'Distressed'} performer</li>
-            )}
-            {hasHpsaMuaBonus && (
-              <li className="text-verified">• +5pts: {clinic.details.raw.is_hpsa ? 'HPSA' : ''}{clinic.details.raw.is_hpsa && clinic.details.raw.is_mua ? '/' : ''}{clinic.details.raw.is_mua ? 'MUA' : ''} designated area</li>
-            )}
           </ul>
         </div>
       </div>

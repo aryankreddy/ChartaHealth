@@ -87,7 +87,7 @@ export function ClinicDrawer({ clinic, onClose }: ClinicDrawerProps) {
   const confidence = getConfidenceStatus(clinic.analysis.data_confidence);
 
   const getTierColor = (tier: string, score: number) => {
-    if (score >= 90) return 'bg-verified text-white';
+    if (score >= 90) return 'bg-emerald-700 text-white border-2 border-emerald-800';
     if (tier === 'Tier 1') return 'bg-brand-600 text-white';
     if (tier === 'Tier 2') return 'bg-brand-500 text-white';
     return 'bg-brand-700 text-white';
@@ -435,13 +435,13 @@ export function ClinicDrawer({ clinic, onClose }: ClinicDrawerProps) {
                         <div className="absolute left-0 top-full mt-2 w-80 p-3 bg-brand-900 text-white rounded-lg shadow-xl z-50">
                           <p className="font-bold mb-2 text-xs">Denial Prevention (Revenue Defense):</p>
                           <p className="text-xs mb-2">
-                            Estimated defensive value from preventing administrative denials through improved documentation and compliance.
+                            Charta's AI-powered pre-bill review identifies and prevents up to 70% of denials before claims submission, protecting your revenue stream.
                           </p>
                           <p className="text-xs mb-2">
-                            <span className="font-semibold">Industry Benchmark:</span> ~5% of revenue is typically at risk from preventable claim denials.
+                            <span className="font-semibold">Industry Benchmark:</span> ~5% of revenue is typically lost to preventable claim denials.
                           </p>
                           <p className="text-xs text-white/80">
-                            AI-powered chart review helps catch documentation gaps before claims submission, reducing denial rates and protecting existing revenue streams.
+                            This value represents your protected revenue—the amount we help you defend through improved documentation and compliance before claims go out the door.
                           </p>
                         </div>
                       )}
@@ -883,7 +883,7 @@ export function ClinicDrawer({ clinic, onClose }: ClinicDrawerProps) {
               )}
             </div>
             <div className="text-brand-600 text-[10px]">
-              Displaying top 2,500 organizations from 1.4M+ scored nationwide
+              Displaying top 5,000 organizations from 1.4M+ scored nationwide
             </div>
           </div>
         </div>

@@ -5,23 +5,16 @@ import { Search, TrendingUp, Building2, Activity, ChevronLeft, ChevronRight, Inf
 import { ClinicDrawer } from '../components/ClinicDrawer';
 import { Clinic } from '../types';
 
-const SEGMENT_MAP: { [key: string]: string } = {
-  'Segment A': 'Behavioral/Specialty',
-  'Segment B': 'FQHC',
-  'Segment C': 'Hospital',
-  'Segment D': 'Urgent Care',
-  'Segment E': 'Primary Care',
-  'Segment F': 'Hospital',
-  'Segment F - Hospital': 'Hospital'
-};
-
+// Descriptive segment labels (migrated from Segment A-F in v11.0)
+// Backend now uses: FQHC, Hospital, Private Practice, Behavioral Health, etc.
 const getSegmentName = (segment: string): string => {
-  return SEGMENT_MAP[segment] || segment;
+  // Segment names are already descriptive - no mapping needed
+  return segment;
 };
 
 const TIERS = ['All Tiers', 'Tier 1', 'Tier 2', 'Tier 3'];
 const DATA_STATUS = ['All Data', 'Verified Only'];
-const TRACKS = ['All Tracks', 'Ambulatory', 'Behavioral'];
+const TRACKS = ['All Tracks', 'Ambulatory', 'Behavioral', 'Post-Acute'];
 
 export default function Dashboard() {
   const [clinics, setClinics] = useState<Clinic[]>([]);
@@ -32,6 +25,7 @@ export default function Dashboard() {
   const [tierFilter, setTierFilter] = useState("All Tiers");
   const [statusFilter, setStatusFilter] = useState("All Data");
   const [trackFilter, setTrackFilter] = useState("All Tracks");
+  const [driverFilter, setDriverFilter] = useState("All Tags");
   const [currentPage, setCurrentPage] = useState(1);
   const [showTierTooltip, setShowTierTooltip] = useState(false);
   const itemsPerPage = 50;
@@ -54,6 +48,17 @@ export default function Dashboard() {
     return ['All Segments', ...uniqueSegments];
   }, [clinics]);
 
+  // Extract unique driver tags from all clinics
+  const AVAILABLE_DRIVERS = useMemo(() => {
+    const allDrivers = new Set<string>();
+    clinics.forEach(clinic => {
+      clinic.drivers?.forEach(driver => {
+        allDrivers.add(driver.label);
+      });
+    });
+    return ['All Tags', ...Array.from(allDrivers).sort()];
+  }, [clinics]);
+
   const filteredClinics = useMemo(() => {
     return clinics.filter(clinic => {
       const matchesSearch =
@@ -70,11 +75,17 @@ export default function Dashboard() {
       const clinicTrack = clinic.scoring_track || 'AMBULATORY';
       const matchesTrack = trackFilter === "All Tracks" ||
         (trackFilter === "Ambulatory" && clinicTrack === "AMBULATORY") ||
-        (trackFilter === "Behavioral" && clinicTrack === "BEHAVIORAL");
+        (trackFilter === "Behavioral" && clinicTrack === "BEHAVIORAL") ||
+        (trackFilter === "Post-Acute" && clinicTrack === "POST_ACUTE");
 
-      return matchesSearch && matchesSegment && matchesTier && matchesStatus && matchesTrack;
+      // Driver tag filtering
+      const matchesDriver = driverFilter === "All Tags" ||
+        clinic.drivers?.some(driver => driver.label === driverFilter) ||
+        false;
+
+      return matchesSearch && matchesSegment && matchesTier && matchesStatus && matchesTrack && matchesDriver;
     });
-  }, [clinics, searchTerm, segmentFilter, tierFilter, statusFilter, trackFilter]);
+  }, [clinics, searchTerm, segmentFilter, tierFilter, statusFilter, trackFilter, driverFilter]);
 
   const totalPages = Math.ceil(filteredClinics.length / itemsPerPage);
   const displayClinics = filteredClinics.slice(
@@ -84,7 +95,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, segmentFilter, tierFilter, statusFilter, trackFilter]);
+  }, [searchTerm, segmentFilter, tierFilter, statusFilter, trackFilter, driverFilter]);
 
   const stats = {
     total: filteredClinics.length,
@@ -93,7 +104,7 @@ export default function Dashboard() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-brand-50 flex items-center justify-center">
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
         <div className="text-center">
           <Activity className="w-12 h-12 text-brand-600 animate-pulse mx-auto mb-4" />
           <p className="text-brand-700 font-medium">Accessing Intelligence Database...</p>
@@ -103,7 +114,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="min-h-screen bg-brand-50 font-sans text-brand-900">
+    <div className="min-h-screen bg-stone-50 font-sans text-brand-900">
       <div className="bg-white border-b border-brand-200 sticky top-0 z-20 shadow-sm">
         <div className="max-w-7xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
@@ -206,6 +217,13 @@ export default function Dashboard() {
                 className="px-4 py-2.5 bg-white border border-brand-200 rounded-xl text-sm font-medium text-brand-900 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer hover:border-brand-500"
               >
                 {TRACKS.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+              <select
+                value={driverFilter}
+                onChange={(e) => setDriverFilter(e.target.value)}
+                className="px-4 py-2.5 bg-white border border-brand-200 rounded-xl text-sm font-medium text-brand-900 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer hover:border-brand-500"
+              >
+                {AVAILABLE_DRIVERS.map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </div>
           </div>

@@ -91,3 +91,21 @@ This section defines the "Talk Track" for the Sales Team, based on deep research
 ```bash
 ./scripts/run_full_pipeline.sh       # Standard run (uses cache)
 ./scripts/run_full_pipeline.sh --force # Force re-mine (if logic changes)
+
+## 5. INTELLIGENCE GENERATION LOGIC (The Strategic Brief)
+Generate a `strategic_brief` that diagnoses the clinic's operational reality.
+**Do NOT write a sales script.** Write an intelligence report.
+
+**Logic Table:**
+1.  **The "Cash Flow" Diagnosis:**
+    * *Signal:* `undercoding_ratio < 0.35`
+    * *Implication:* "Severe revenue leakage detected. Indicates a highly conservative coding culture or lack of certified coding staff. Organization is mathematically under-performing peers by ~15%."
+2.  **The "Operational" Diagnosis:**
+    * *Signal:* `real_annual_encounters > 50000` (FQHC)
+    * *Implication:* "High-volume operation likely suffering from administrative drag. Scale suggests complex EHR infrastructure (NextGen/eCW) where manual chart review is a bottleneck."
+3.  **The "Risk" Diagnosis:**
+    * *Signal:* `psych_risk_ratio > 0.80`
+    * *Implication:* "Aggressive billing on time-based codes (90837). High exposure to OIG scrutiny. Compliance/Risk Officer is the likely key stakeholder."
+4.  **The "Blindspot" Diagnosis:**
+    * *Signal:* High Volume but No Claims Data.
+    * *Implication:* "Data blackout suggests heavy Medicaid/Capitation mix. Financial pain is likely hidden in state-level reimbursement cuts rather than federal claims."

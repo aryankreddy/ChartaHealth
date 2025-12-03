@@ -164,7 +164,7 @@ def process_utilization_with_bridge(bridge):
     print(f"   Identified {len(pivot):,} organizations with relevant behavioral health volume.")
     
     # Return only needed columns
-    result = pivot.reset_index()[['npi', 'total_psych_codes', 'psych_risk_ratio']]
+    result = pivot.reset_index()[['npi', 'total_psych_codes', 'psych_risk_ratio', '90834', '90837']]
     return result
 
 def main():
